@@ -1,0 +1,652 @@
+
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>PlayGo | Play. Compete. Connect.</title>
+
+    <meta name="description"
+          content="Create AI-powered trivia games and challenge your friends on PlayGo.">
+
+    <link rel="stylesheet" href="/static/styles.css">
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap"
+          rel="stylesheet">
+</head>
+
+<body>
+
+    <!-- Navigation bar -->
+    <header class="navbar">
+
+        <a href="/" class="logo">
+            <span class="logo-icon">P</span>
+            <span>Play<span class="logo-highlight">Go</span></span>
+        </a>
+
+        <nav class="nav-links">
+            <a href="#how-it-works">How it works</a>
+            <a href="#features">Features</a>
+        </nav>
+
+        <div class="nav-actions">
+            <button class="button button-outline" id="navJoinButton">
+                Join a game
+            </button>
+
+            <button class="button button-primary" id="navCreateButton">
+                Create game
+            </button>
+        </div>
+
+    </header>
+
+
+    <!-- Main content -->
+    <main>
+
+        <!-- Hero section -->
+        <section class="hero">
+
+            <div class="hero-content">
+
+                <div class="announcement">
+                    <span class="status-dot"></span>
+                    YOUR FRIENDS. YOUR RULES. YOUR GAME.
+                </div>
+
+                <h1>
+                    Game night just
+                    got <span class="gradient-text">smarter.</span>
+                </h1>
+
+                <p class="hero-description">
+                    Create exciting AI-powered trivia games,
+                    invite your friends and discover who really
+                    knows their stuff.
+                </p>
+
+                <div class="hero-actions">
+
+                    <button class="button button-primary button-large"
+                            id="heroCreateButton">
+                        Create a game
+                        <span>→</span>
+                    </button>
+
+                    <button class="button button-secondary button-large"
+                            id="heroJoinButton">
+                        Join a game
+                    </button>
+
+                </div>
+
+                <div class="hero-trust">
+                    <span>⚡</span>
+                    No downloads. Just open your browser and play.
+                </div>
+
+            </div>
+
+
+            <!-- Game preview -->
+            <div class="game-preview">
+
+                <div class="preview-header">
+                    <div>
+                        <span class="preview-label">LIVE GAME PREVIEW</span>
+                        <h3>General Knowledge</h3>
+                    </div>
+
+                    <span class="live-badge">
+                        <span class="status-dot"></span>
+                        LIVE
+                    </span>
+                </div>
+
+                <div class="preview-question">
+                    <span class="question-number">QUESTION 04 / 10</span>
+
+                    <h2>
+                        Which planet is known as
+                        the Red Planet?
+                    </h2>
+                </div>
+
+                <div class="preview-answers">
+
+                    <div class="answer answer-purple">
+                        <span>A</span>
+                        Venus
+                    </div>
+
+                    <div class="answer answer-blue">
+                        <span>B</span>
+                        Mars
+                    </div>
+
+                    <div class="answer answer-orange">
+                        <span>C</span>
+                        Jupiter
+                    </div>
+
+                    <div class="answer answer-green">
+                        <span>D</span>
+                        Mercury
+                    </div>
+
+                </div>
+
+                <div class="preview-footer">
+                    <span>👥 12 players competing</span>
+                    <span>⏱ 15 seconds</span>
+                </div>
+
+            </div>
+
+        </section>
+
+
+        <!-- How it works -->
+        <section class="how-section" id="how-it-works">
+
+            <div class="section-heading">
+                <span class="section-label">GET STARTED</span>
+                <h2>Three steps. Endless fun.</h2>
+                <p>Getting your friends into a game has never been easier.</p>
+            </div>
+
+            <div class="steps-grid">
+
+                <article class="step-card">
+                    <div class="step-icon">✨</div>
+                    <span class="step-number">01</span>
+                    <h3>Create your game</h3>
+                    <p>Choose a topic and let AI help create your quiz.</p>
+                </article>
+
+                <article class="step-card">
+                    <div class="step-icon">👥</div>
+                    <span class="step-number">02</span>
+                    <h3>Invite your friends</h3>
+                    <p>Share your unique room code and get everyone together.</p>
+                </article>
+
+                <article class="step-card">
+                    <div class="step-icon">🏆</div>
+                    <span class="step-number">03</span>
+                    <h3>Play and compete</h3>
+                    <p>Answer questions, earn points and climb the leaderboard.</p>
+                </article>
+
+            </div>
+
+        </section>
+
+
+        <!-- Features -->
+        <section class="features-section" id="features">
+
+            <div class="section-heading">
+                <span class="section-label">WHY PLAYGO?</span>
+                <h2>More than just trivia.</h2>
+            </div>
+
+            <div class="features-grid">
+
+                <article class="feature-card">
+                    <span>🤖</span>
+                    <h3>AI-powered quizzes</h3>
+                    <p>Generate questions around almost any topic.</p>
+                </article>
+
+                <article class="feature-card">
+                    <span>⚡</span>
+                    <h3>Real-time competition</h3>
+                    <p>Compete with friends as the game unfolds.</p>
+                </article>
+
+                <article class="feature-card">
+                    <span>📊</span>
+                    <h3>Live leaderboards</h3>
+                    <p>See who's leading after every question.</p>
+                </article>
+
+                <article class="feature-card">
+                    <span>🌍</span>
+                    <h3>Play anywhere</h3>
+                    <p>Join through your browser on any device.</p>
+                </article>
+
+            </div>
+
+        </section>
+
+    </main>
+
+
+    <!-- Footer -->
+    <footer class="footer">
+
+        <a href="/" class="logo">
+            <span class="logo-icon">P</span>
+            <span>Play<span class="logo-highlight">Go</span></span>
+        </a>
+
+        <p>Made for game nights, friendly competition and unforgettable moments.</p>
+
+        <span>© 2026 PlayGo. All rights reserved.</span>
+
+    </footer>
+
+
+    <!-- Create Game Modal -->
+    <div class="modal-overlay" id="createGameModal">
+
+        <div class="modal-container">
+
+            <div class="modal-header">
+                <div>
+                    <span class="section-label">LET'S GET STARTED</span>
+                    <h2>Create your game</h2>
+                    <p>Set up your trivia challenge.</p>
+                </div>
+
+                <button class="modal-close" id="closeCreateModal">
+                    &times;
+                </button>
+            </div>
+
+
+            <form id="createGameForm">
+
+                <div class="form-group">
+                    <label for="gameTitle">Game title</label>
+
+                    <input
+                        type="text"
+                        id="gameTitle"
+                        placeholder="e.g. Friday Night Trivia"
+                        required
+                    >
+                </div>
+
+
+                <div class="form-group">
+
+                    <label for="gameTopic">Quiz topic</label>
+
+                    <input
+                        type="text"
+                        id="gameTopic"
+                        list="topicSuggestions"
+                        placeholder="Search or enter any topic..."
+                        autocomplete="off"
+                        required
+                    >
+
+                    <datalist id="topicSuggestions">
+                        <option value="General Knowledge">
+                        <option value="Science">
+                        <option value="Artificial Intelligence">
+                        <option value="Machine Learning">
+                        <option value="Technology">
+                        <option value="History">
+                        <option value="World Geography">
+                        <option value="Football">
+                        <option value="Basketball">
+                        <option value="Music">
+                        <option value="Movies">
+                        <option value="Business">
+                        <option value="Finance">
+                        <option value="Space and Astronomy">
+                        <option value="Mathematics">
+                    </datalist>
+
+                    <small class="form-hint">
+                        Choose a suggestion or enter your own topic.
+                    </small>
+
+                </div>
+
+
+                <div class="form-group">
+
+                    <label for="gameDifficulty">Difficulty</label>
+
+                    <select id="gameDifficulty" required>
+                        <option value="easy">Easy</option>
+                        <option value="medium" selected>Medium</option>
+                        <option value="hard">Hard</option>
+                    </select>
+
+                </div>
+
+
+                <div class="form-group">
+
+                    <div class="range-heading">
+                        <label for="questionCount">Number of questions</label>
+
+                        <span class="range-value" id="questionCountValue">
+                            15
+                        </span>
+                    </div>
+
+                    <input
+                        type="range"
+                        id="questionCount"
+                        min="5"
+                        max="50"
+                        step="5"
+                        value="15"
+                    >
+
+                </div>
+
+
+                <button type="submit" class="button button-primary button-large">
+                    Create my quiz →
+                </button>
+
+            </form>
+
+        </div>
+
+    </div>
+
+    <!-- JOIN GAME MODAL -->
+    <div class="modal-overlay" id="joinGameModal">
+
+        <div class="modal-container">
+
+            <div class="modal-header">
+                <div>
+                    <h2>Join a Game</h2>
+                    <p>Enter your details to join the challenge.</p>
+                </div>
+
+                <button class="modal-close" id="closeJoinModal">
+                    &times;
+                </button>
+            </div>
+
+            <form id="joinGameForm">
+
+                <div class="form-group">
+                    <label for="playerName">Your Name</label>
+
+                    <input
+                        type="text"
+                        id="playerName"
+                        placeholder="Enter your name"
+                        maxlength="20"
+                        required
+                    >
+                </div>
+
+                <div class="form-group">
+                    <label for="joinRoomCode">Room Code</label>
+
+                    <input
+                        type="text"
+                        id="joinRoomCode"
+                        placeholder="Enter 6-digit code"
+                        maxlength="6"
+                        pattern="[0-9]{6}"
+                        inputmode="numeric"
+                        required
+                    >
+                </div>
+
+                <button type="submit" class="button button-primary">
+                    Join Game
+                </button>
+
+            </form>
+
+        </div>
+
+    </div>
+
+    <!-- PlayGo Confirmation Modal -->
+    <div class="modal-overlay" id="confirmationModal">
+
+        <div class="modal-container confirmation-container">
+
+            <button class="modal-close" id="closeConfirmation">
+                &times;
+            </button>
+
+            <div class="confirmation-icon" id="confirmationIcon">
+                ✓
+            </div>
+
+            <div class="confirmation-content">
+
+                <span class="section-label">PLAYGO NOTIFICATION</span>
+
+                <h2 id="confirmationTitle">
+                    Game configuration ready!
+                </h2>
+
+                <p id="confirmationMessage">
+                    Your trivia challenge is ready.
+                </p>
+
+            </div>
+
+            <div class="confirmation-details" id="confirmationDetails">
+            </div>
+
+            <button
+                class="button button-primary button-large"
+                id="confirmationAction">
+                Continue
+            </button>
+
+        </div>
+
+    </div>
+
+
+    <!-- Waiting Room -->
+    <div class="modal-overlay" id="waitingRoomModal">
+        <div class="modal-container">
+            <div class="modal-header">
+                <h2>Game Lobby</h2>
+                <button class="modal-close" id="closeWaitingRoom">&times;</button>
+            </div>
+
+            <div class="waiting-room-content">
+                <p>Share this code with your friends to join!</p>
+
+                <div class="room-code-display">
+                    <span id="waitingRoomCode">------</span>
+                </div>
+
+                <h3>Players Joined</h3>
+                <div id="waitingPlayersList">
+                    <p>Waiting for players to join...</p>
+                </div>
+
+                <button class="button button-primary" id="startGameButton">
+                    Start Game
+                </button>
+            </div>
+        </div>
+    </div>
+
+
+    <!-- =========================================
+         PLAYGO GAMEPLAY SCREEN
+    ========================================== -->
+
+    <section class="gameplay-screen" id="gameplayScreen">
+
+        <!-- Gameplay Header -->
+        <header class="gameplay-header">
+
+            <a href="/" class="logo gameplay-brand">
+                <span class="logo-icon">P</span>
+                <span>Play<span class="logo-highlight">Go</span></span>
+            </a>
+
+            <div class="gameplay-status">
+                <span class="status-dot"></span>
+                LIVE GAME
+            </div>
+
+            <div class="gameplay-room">
+                Room: <strong id="gameplayRoomCode">------</strong>
+            </div>
+
+        </header>
+
+
+        <!-- Gameplay Layout -->
+        <div class="gameplay-layout">
+
+            <main class="gameplay-main">
+
+                <!-- Question Progress -->
+                <div class="gameplay-progress">
+
+                    <div class="progress-information">
+                        <span id="gameQuestionProgress">QUESTION 1 / 5</span>
+                        <span id="gameTopicLabel">GENERAL KNOWLEDGE</span>
+                    </div>
+
+                    <div class="progress-track">
+                        <div class="progress-fill" id="questionProgressBar"></div>
+                    </div>
+
+                </div>
+
+
+                <!-- Question Card -->
+                <div class="game-question-card">
+
+                    <span class="question-label">YOUR CHALLENGE</span>
+
+                    <h1 id="gameQuestion">
+                        Waiting for the first question...
+                    </h1>
+
+                </div>
+
+
+                <!-- Answer Options -->
+                <div class="game-answer-grid" id="gameAnswerGrid">
+
+                    <button class="game-answer-option" data-option="0" disabled>
+                        <span class="answer-letter">A</span>
+                        <span class="answer-text">Option A</span>
+                    </button>
+
+                    <button class="game-answer-option" data-option="1" disabled>
+                        <span class="answer-letter">B</span>
+                        <span class="answer-text">Option B</span>
+                    </button>
+
+                    <button class="game-answer-option" data-option="2" disabled>
+                        <span class="answer-letter">C</span>
+                        <span class="answer-text">Option C</span>
+                    </button>
+
+                    <button class="game-answer-option" data-option="3" disabled>
+                        <span class="answer-letter">D</span>
+                        <span class="answer-text">Option D</span>
+                    </button>
+
+                </div>
+
+
+                <!-- Answer Feedback -->
+                <div class="game-answer-feedback" id="gameAnswerFeedback">
+                    Select your answer to continue.
+                </div>
+
+
+                <!-- Submit Answer -->
+                <button
+                    class="button button-primary button-large game-submit-button"
+                    id="submitAnswerButton"
+                    disabled
+                >
+                    Submit Answer
+                </button>
+
+            </main>
+
+
+            <!-- Gameplay Sidebar -->
+            <aside class="gameplay-sidebar">
+
+                <!-- Timer -->
+                <div class="game-sidebar-card timer-card">
+
+                    <span class="sidebar-card-label">TIME REMAINING</span>
+
+                    <div class="game-timer-circle">
+                        <span class="game-timer" id="gameTimer">15</span>
+                        <span class="timer-unit">SECONDS</span>
+                    </div>
+
+                </div>
+
+
+                <!-- Player Score -->
+                <div class="game-sidebar-card">
+
+                    <span class="sidebar-card-label">YOUR SCORE</span>
+
+                    <div class="game-player-info">
+                        <strong id="gamePlayerScore">0</strong>
+                        <span>POINTS</span>
+                    </div>
+
+                    <div class="player-streak">
+                        🔥 Streak: <strong id="gamePlayerStreak">0</strong>
+                    </div>
+
+                </div>
+
+
+                <!-- Leaderboard -->
+                <div class="game-sidebar-card">
+
+                    <div class="sidebar-heading">
+                        <span class="sidebar-card-label">LEADERBOARD</span>
+                        <span>🏆</span>
+                    </div>
+
+                    <div id="gameLeaderboard">
+                        <p>Waiting for scores...</p>
+                    </div>
+
+                </div>
+
+            </aside>
+
+        </div>
+
+
+        <!-- Gameplay Footer -->
+        <footer class="gameplay-footer">
+            <span>PlayGo</span>
+            <span>Think fast. Play smart. Have fun.</span>
+        </footer>
+
+    </section>
+
+    <!-- JavaScript -->
+    <script src="/static/app.js"></script>
+
+</body>
+</html>
