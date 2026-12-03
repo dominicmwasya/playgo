@@ -1,6 +1,7 @@
 
 import asyncio
 import math
+import os
 import secrets
 import string
 import time
@@ -11,6 +12,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
+
 from kenya_questions import pick_questions
 
 
@@ -23,17 +25,6 @@ app = FastAPI(
     description="AI-powered multiplayer trivia game",
     version="1.2.0"
 )
-
-@app.middleware("http")
-async def no_cache_for_api(request, call_next):
-    # The browser was reusing an old "this question has ended" reply for the
-    # same URL, which froze the second player's screen. Telling it never to
-    # store API replies fixes that at the source, for every browser and every
-    # page, instead of relying on each fetch call remembering to opt out.
-    response = await call_next(request)
-    if request.url.path.startswith("/api/"):
-        response.headers["Cache-Control"] = "no-store"
-    return response
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
@@ -50,7 +41,10 @@ async def home():
 # GAME SETTINGS
 # ==================================================
 
-QUESTION_DURATION = 15
+# The environment variable lets a test run use short questions (for example
+# QUESTION_DURATION=5) without editing the code. On Render nothing is set, so
+# real games always use the default of 15 seconds.
+QUESTION_DURATION = int(os.getenv("QUESTION_DURATION", "15"))
 
 BASE_MINIMUM_POINTS = 500
 BASE_MAXIMUM_POINTS = 1000
@@ -66,7 +60,7 @@ MAX_STREAK_BONUS = 250
 class GameCreate(BaseModel):
     title: str
     topic: str
-    difficulty: str
+    difficulty: str = "medium"
     question_count: int = Field(ge=5, le=50)
 
 
@@ -78,49 +72,6 @@ class AnswerSubmit(BaseModel):
     player_id: str
     question_number: int
     selected_option: int = Field(ge=0, le=3)
-
-
-# ==================================================
-# QUESTION BANK
-# ==================================================
-
-QUESTION_BANK = [
-    {
-        "question": "Which planet is known as the Red Planet?",
-        "options": ["Earth", "Mars", "Jupiter", "Venus"],
-        "correct_answer": 1
-    },
-    {
-        "question": "What is the capital city of Kenya?",
-        "options": ["Mombasa", "Kisumu", "Nairobi", "Nakuru"],
-        "correct_answer": 2
-    },
-    {
-        "question": "How many continents are there?",
-        "options": ["Five", "Six", "Seven", "Eight"],
-        "correct_answer": 2
-    },
-    {
-        "question": "Which gas do plants absorb from the atmosphere?",
-        "options": [
-            "Oxygen",
-            "Carbon dioxide",
-            "Nitrogen",
-            "Hydrogen"
-        ],
-        "correct_answer": 1
-    },
-    {
-        "question": "Who wrote Romeo and Juliet?",
-        "options": [
-            "Charles Dickens",
-            "William Shakespeare",
-            "Mark Twain",
-            "Jane Austen"
-        ],
-        "correct_answer": 1
-    }
-]
 
 
 # ==================================================
@@ -522,6 +473,7 @@ async def start_game(room_code: str):
         "next_action": "The host must start question 1."
     }
 
+
 # ==================================================
 # HOST STARTS A QUESTION
 # ==================================================
@@ -612,6 +564,16 @@ async def start_question(room_code: str, question_number: int):
 async def get_question(room_code: str):
 
     game = get_game_or_404(room_code)
+
+    # Once the host has opened the final results the game is finished. Players
+    # poll this endpoint, so it has to say so; otherwise they get a "game is
+    # not playing" error forever and never see the results.
+    if game["status"] == "finished":
+        return {
+            "status": "finished",
+            "room_code": room_code,
+            "total_questions": len(game["questions"])
+        }
 
     if game["status"] != "playing":
         raise HTTPException(
@@ -742,6 +704,53 @@ async def submit_answer(room_code: str, answer: AnswerSubmit):
 # ==================================================
 # LEADERBOARD
 # ==================================================
+
+@app.get("/api/games/{room_code}/state")
+async def get_game_state(room_code: str, player_id: str):
+
+    # A refreshed page has lost every variable, but the browser kept the room
+    # code and the player id. This endpoint turns those two values back into
+    # "where is this player in the game", so the page can carry on instead of
+    # sending the person back to the home screen.
+    game = get_game_or_404(room_code)
+
+    player = players.get(player_id)
+
+    if player is None or player["room_code"] != room_code:
+        raise HTTPException(
+            status_code=404,
+            detail="That player is not part of this game."
+        )
+
+    active_question = game["active_question_number"]
+
+    # Only this player's OWN earlier choice is returned (never the correct
+    # answer), so a refreshed page can show the answer as already locked in
+    # instead of letting the player try to answer twice.
+    selected_option = None
+
+    if active_question is not None:
+
+        question_key = str(active_question)
+
+        record = (
+            player["pending_answers"].get(question_key)
+            or player["answers"].get(question_key)
+        )
+
+        if record is not None:
+            selected_option = record["selected_option"]
+
+    return {
+        "status": game["status"],
+        "room_code": room_code,
+        "topic": game["topic"],
+        "total_questions": len(game["questions"]) or game["question_count"],
+        "active_question_number": active_question,
+        "player_name": player["player_name"],
+        "selected_option": selected_option
+    }
+
 
 @app.get("/api/games/{room_code}/leaderboard")
 async def get_leaderboard(room_code: str):

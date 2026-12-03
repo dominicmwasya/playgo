@@ -1,6 +1,6 @@
 document.addEventListener("DOMContentLoaded", () => {
 
-    // PLAYGO - APPLICATION CONTROLLER
+    // PlayGo application controller
 
     const $ = id => document.getElementById(id);
 
@@ -34,9 +34,18 @@ document.addEventListener("DOMContentLoaded", () => {
         startGameButton: $("startGameButton")
     };
 
+    // The question bank holds 20 questions per topic, so the slider cannot
+    // honestly offer more. This is the one place to change when the AI
+    // question generator removes that limit.
+    const MAX_QUESTIONS = 20;
+
+    // How long a saved game stays resumable. After this the page starts fresh,
+    // so an old tab cannot drag someone back into a game from hours ago.
+    const SESSION_KEY = "playgo-session";
+    const SESSION_MAX_AGE_MS = 6 * 60 * 60 * 1000;
+
     let currentRoomCode = null;
     let currentPlayerId = null;
-    let currentPlayerName = null;
 
     let isHost = false;
 
@@ -48,6 +57,10 @@ document.addEventListener("DOMContentLoaded", () => {
     let questionExpired = false;
     let advancingQuestion = false;
 
+    // True once the results screen (or the "game lost" screen) has taken over.
+    // It stops a second poll that was already in flight from drawing it twice.
+    let gameFinished = false;
+
     let timeRemaining = 15;
 
     let questionTimer = null;
@@ -56,7 +69,295 @@ document.addEventListener("DOMContentLoaded", () => {
     let leaderboardInterval = null;
 
 
-    // API HELPERS
+    // Styles for the pieces added by this file (error boxes, toast, results
+    // screen). They are injected here so this update is a single file to paste.
+    // Once you are happy with them, they can move into styles.css.
+    function injectStyles() {
+
+        const style = document.createElement("style");
+
+        style.textContent = `
+            .form-error {
+                display: none;
+                margin: 0 0 14px;
+                padding: 11px 14px;
+                border-radius: 10px;
+                font-size: 13px;
+                font-weight: 600;
+                color: #fecaca;
+                background: rgba(239, 68, 68, 0.14);
+                border: 1px solid rgba(239, 68, 68, 0.35);
+            }
+            .form-error.visible { display: block; }
+
+            .toast {
+                position: fixed;
+                left: 50%;
+                bottom: 28px;
+                transform: translateX(-50%) translateY(20px);
+                max-width: min(92vw, 460px);
+                padding: 13px 18px;
+                border-radius: 12px;
+                font-size: 14px;
+                font-weight: 600;
+                color: #fecaca;
+                background: #2a1020;
+                border: 1px solid rgba(239, 68, 68, 0.4);
+                opacity: 0;
+                pointer-events: none;
+                transition: opacity 0.25s ease, transform 0.25s ease;
+                z-index: 3000;
+            }
+            .toast.visible {
+                opacity: 1;
+                transform: translateX(-50%) translateY(0);
+            }
+            .toast.info {
+                color: #e9e5ff;
+                background: var(--surface-light);
+                border-color: rgba(167, 139, 250, 0.45);
+            }
+
+            .results-overlay {
+                position: fixed;
+                inset: 0;
+                z-index: 1500;
+                display: none;
+                overflow-y: auto;
+                padding: 40px 7%;
+                background:
+                    radial-gradient(
+                        ellipse at 50% 0%,
+                        rgba(139, 92, 246, 0.22),
+                        transparent 55%
+                    ),
+                    var(--background);
+            }
+            .results-overlay.visible { display: block; }
+
+            .results-panel {
+                max-width: 560px;
+                margin: 0 auto;
+                text-align: center;
+            }
+            .results-kicker {
+                color: var(--primary-light);
+                font-size: 12px;
+                font-weight: 700;
+                letter-spacing: 0.14em;
+            }
+            .results-title {
+                margin: 10px 0 8px;
+                font-size: clamp(30px, 6vw, 44px);
+                line-height: 1.1;
+            }
+            .results-summary {
+                margin: 0 0 26px;
+                color: var(--muted);
+            }
+            .results-list {
+                margin: 0 0 26px;
+                padding: 0;
+                list-style: none;
+                text-align: left;
+            }
+            .results-row {
+                display: flex;
+                align-items: center;
+                gap: 14px;
+                padding: 14px 16px;
+                margin-bottom: 10px;
+                border-radius: 14px;
+                background: var(--surface);
+                border: 1px solid var(--border);
+            }
+            .results-row.me {
+                background: var(--surface-light);
+                border-color: var(--primary-light);
+            }
+            .results-rank {
+                width: 34px;
+                font-size: 20px;
+                font-weight: 700;
+                text-align: center;
+            }
+            .results-name {
+                flex: 1;
+                font-weight: 700;
+                overflow-wrap: anywhere;
+            }
+            .results-score {
+                font-weight: 800;
+                color: var(--secondary);
+            }
+        `;
+
+        document.head.appendChild(style);
+
+    }
+
+
+    // Small helper that builds an element with plain text. Using textContent
+    // (never innerHTML) matters because player names are typed by strangers.
+    function makeElement(tag, className, text) {
+
+        const node = document.createElement(tag);
+
+        if (className) node.className = className;
+
+        if (text !== undefined) node.textContent = text;
+
+        return node;
+
+    }
+
+
+    // Errors and messages
+
+    // Inline error boxes live inside the forms, so a mistake shows up right
+    // where the person is looking instead of in a blocking pop-up.
+    function addErrorBox(form) {
+
+        if (!form || form.querySelector(".form-error")) return;
+
+        const box = makeElement("p", "form-error");
+
+        box.setAttribute("role", "alert");
+
+        const submit = form.querySelector("button[type='submit']");
+
+        if (submit) {
+            submit.before(box);
+        } else {
+            form.append(box);
+        }
+
+    }
+
+
+    function showFormError(form, message) {
+
+        const box = form?.querySelector(".form-error");
+
+        if (!box) return;
+
+        box.textContent = message;
+
+        box.classList.add("visible");
+
+    }
+
+
+    function clearFormError(form) {
+
+        form?.querySelector(".form-error")?.classList.remove("visible");
+
+    }
+
+
+    // Toasts are for problems that happen mid-game, where no form is open.
+    const toast = makeElement("div", "toast");
+
+    toast.setAttribute("role", "status");
+
+    document.body.appendChild(toast);
+
+    let toastTimer = null;
+
+    // The "info" kind is a calm purple message that stays until hideToast() is
+    // called (used while reconnecting). The default is a red error that fades
+    // away by itself after a few seconds.
+    function showToast(message, kind = "error") {
+
+        toast.textContent = message;
+
+        toast.classList.toggle("info", kind === "info");
+
+        toast.classList.add("visible");
+
+        clearTimeout(toastTimer);
+
+        if (kind !== "info") {
+            toastTimer = setTimeout(hideToast, 4500);
+        }
+
+    }
+
+
+    function hideToast() {
+
+        clearTimeout(toastTimer);
+
+        toast.classList.remove("visible");
+
+    }
+
+
+    // Saving the room and player id lets a page that was refreshed (or
+    // reloaded by the phone after a long time in the background) find its way
+    // back into the game. sessionStorage is used instead of localStorage so two
+    // tabs in one browser stay separate players, and every call is wrapped in
+    // try/catch because some private-browsing modes refuse to store anything.
+    function saveSession() {
+
+        try {
+
+            sessionStorage.setItem(SESSION_KEY, JSON.stringify({
+                roomCode: currentRoomCode,
+                playerId: currentPlayerId,
+                isHost,
+                savedAt: Date.now()
+            }));
+
+        } catch (error) {
+
+            console.error("Could not save the session:", error);
+
+        }
+
+    }
+
+
+    function clearSession() {
+
+        try {
+
+            sessionStorage.removeItem(SESSION_KEY);
+
+        } catch (error) {
+
+            console.error("Could not clear the session:", error);
+
+        }
+
+    }
+
+
+    function readSession() {
+
+        try {
+
+            const saved = JSON.parse(sessionStorage.getItem(SESSION_KEY) || "null");
+
+            if (!saved || !saved.roomCode || !saved.playerId) return null;
+
+            if (Date.now() - saved.savedAt > SESSION_MAX_AGE_MS) {
+                clearSession();
+                return null;
+            }
+
+            return saved;
+
+        } catch (error) {
+
+            return null;
+
+        }
+
+    }
+
+
+    // API helpers
 
     async function apiRequest(url, options = {}) {
 
@@ -76,11 +377,19 @@ document.addEventListener("DOMContentLoaded", () => {
         const data = await response.json().catch(() => ({}));
 
         if (!response.ok) {
-            const error = new Error(
-                data.detail || data.message || "Something went wrong."
-            );
 
-            // Keeping the HTTP status lets the debug badge tell a 410 from a 400.
+            // FastAPI sends detail as a plain sentence for errors we raise, but
+            // as a list of objects for input validation errors. A list would
+            // print as "[object Object]", so give those a readable message.
+            const message =
+                typeof data.detail === "string"
+                    ? data.detail
+                    : "Please check the details you entered.";
+
+            const error = new Error(message);
+
+            // Keeping the HTTP status lets callers tell "game not found" (404)
+            // from "question ended" (410) without comparing message text.
             error.status = response.status;
 
             throw error;
@@ -123,6 +432,37 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
 
+    // Starting or joining a game always begins from a clean slate. Without
+    // this, state left over from an earlier game (a hidden start button, an old
+    // question number) leaks into the next one when the page is not reloaded.
+    function resetGameState() {
+
+        stopIntervals();
+
+        currentRoomCode = null;
+        currentPlayerId = null;
+        isHost = false;
+
+        currentQuestion = 0;
+        totalQuestions = 5;
+
+        selectedOption = null;
+        questionSubmitted = false;
+        questionExpired = false;
+        advancingQuestion = false;
+        gameFinished = false;
+
+        resultsOverlay.classList.remove("visible");
+
+        // Joining as a player hides this button. A host who created a game
+        // afterwards would otherwise have no way to start it.
+        if (elements.startGameButton) {
+            elements.startGameButton.style.display = "";
+        }
+
+    }
+
+
     function showConfirmation(title, message, details = "") {
 
         if ($("confirmationTitle")) {
@@ -142,7 +482,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
 
-    // FULL-SCREEN GAMEPLAY
+    // Full-screen gameplay
 
     function showGameplay() {
 
@@ -166,7 +506,190 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
 
-    // MODAL CONTROLS
+    // Results screen, shown to every player when the host ends the game.
+    // It sits on top of the gameplay screen instead of rewriting it, so the
+    // answer buttons are never destroyed and the page can host another game.
+    const resultsOverlay = makeElement("div", "results-overlay");
+
+    resultsOverlay.setAttribute("role", "dialog");
+    resultsOverlay.setAttribute("aria-live", "polite");
+
+    document.body.appendChild(resultsOverlay);
+
+
+    function ordinal(number) {
+
+        const lastTwo = number % 100;
+
+        if (lastTwo >= 11 && lastTwo <= 13) return `${number}th`;
+
+        const suffix = { 1: "st", 2: "nd", 3: "rd" }[number % 10] || "th";
+
+        return `${number}${suffix}`;
+
+    }
+
+
+    function showResultsPanel(kicker, title, summary, rows, buttonLabel) {
+
+        const panel = makeElement("div", "results-panel");
+
+        panel.append(
+            makeElement("span", "results-kicker", kicker),
+            makeElement("h1", "results-title", title),
+            makeElement("p", "results-summary", summary)
+        );
+
+        if (rows.length) {
+
+            const list = makeElement("ol", "results-list");
+
+            rows.forEach(row => list.append(row));
+
+            panel.append(list);
+
+        }
+
+        const button = makeElement(
+            "button",
+            "button button-primary button-large",
+            buttonLabel
+        );
+
+        // A full reload is the simplest correct way back to the start: it
+        // clears every timer and variable at once.
+        button.addEventListener("click", () => {
+
+            // Forget the finished game first, or the fresh page would try to
+            // resume it and land straight back on this screen.
+            clearSession();
+
+            window.location.href = "/";
+
+        });
+
+        panel.append(button);
+
+        resultsOverlay.replaceChildren(panel);
+
+        resultsOverlay.classList.add("visible");
+
+        resultsOverlay.scrollTop = 0;
+
+    }
+
+
+    async function showGameFinished() {
+
+        // Set before the first await, so a poll that was already in flight
+        // cannot start a second copy of this screen while we fetch scores.
+        if (gameFinished) return;
+
+        gameFinished = true;
+
+        stopIntervals();
+
+        let leaderboard = [];
+
+        try {
+
+            const data = await apiRequest(
+                `/api/games/${currentRoomCode}/leaderboard`
+            );
+
+            leaderboard = data.leaderboard;
+
+        } catch (error) {
+
+            // The game is over either way, so still show the screen with the
+            // message below rather than leaving people on the last question.
+            console.error("Could not load the final scores:", error);
+
+        }
+
+        const myIndex = leaderboard.findIndex(
+            player => player.player_id === currentPlayerId
+        );
+
+        const me = myIndex >= 0 ? leaderboard[myIndex] : null;
+
+        const medals = ["🥇", "🥈", "🥉"];
+
+        const rows = leaderboard.map((player, index) => {
+
+            const row = makeElement(
+                "li",
+                "results-row" + (index === myIndex ? " me" : "")
+            );
+
+            row.append(
+                makeElement("span", "results-rank", medals[index] || String(index + 1)),
+                makeElement("span", "results-name", player.player_name),
+                makeElement("span", "results-score", `${player.score} pts`)
+            );
+
+            return row;
+
+        });
+
+        let title = "Game over";
+
+        if (leaderboard.length > 1) {
+
+            const tiedAtTop = leaderboard[1].score === leaderboard[0].score;
+
+            if (tiedAtTop) {
+                title = "A tie for first place!";
+            } else if (myIndex === 0) {
+                title = "You won! 🏆";
+            } else {
+                title = `${leaderboard[0].player_name} wins! 🏆`;
+            }
+
+        } else if (leaderboard.length === 1) {
+
+            title = `${leaderboard[0].player_name} finished with ${leaderboard[0].score} pts`;
+
+        }
+
+        let summary = "Here are the final scores.";
+
+        if (!leaderboard.length) {
+            summary = "The game has finished, but the final scores could not be loaded.";
+        } else if (me && leaderboard.length > 1) {
+            summary = `You finished ${ordinal(myIndex + 1)} of ${leaderboard.length} with ${me.score} points.`;
+        }
+
+        showResultsPanel("FINAL RESULTS", title, summary, rows, "Play again");
+
+    }
+
+
+    // Shown when the server no longer knows this game. On Render's free plan
+    // that happens after an idle spin-down or a restart, because games live
+    // in memory only.
+    function showGameLost() {
+
+        if (gameFinished) return;
+
+        gameFinished = true;
+
+        stopIntervals();
+
+        clearSession();
+
+        showResultsPanel(
+            "GAME NOT FOUND",
+            "This game is no longer available",
+            "The server may have restarted or gone to sleep, which clears running games. Start a new game to keep playing.",
+            [],
+            "Back to home"
+        );
+
+    }
+
+
+    // Modal controls
 
     elements.createButton?.addEventListener("click", () => {
         showModal(elements.createModal);
@@ -192,10 +715,11 @@ document.addEventListener("DOMContentLoaded", () => {
         hideModal(elements.joinModal);
     });
 
+    // Closing the waiting room only hides it. It used to also stop the timers
+    // that check for the first question, so a player who closed the window
+    // early would never see the game start.
     elements.closeWaiting?.addEventListener("click", () => {
         hideModal(elements.waitingModal);
-        clearInterval(playerRefreshInterval);
-        clearInterval(questionRefreshInterval);
     });
 
     elements.closeConfirmation?.addEventListener("click", () => {
@@ -237,7 +761,21 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
 
-    // QUESTION COUNT SLIDER
+    // Question count slider
+
+    if (elements.questionCount) {
+
+        elements.questionCount.max = String(MAX_QUESTIONS);
+
+        if (Number(elements.questionCount.value) > MAX_QUESTIONS) {
+            elements.questionCount.value = String(MAX_QUESTIONS);
+        }
+
+        if (elements.questionCountValue) {
+            elements.questionCountValue.textContent = elements.questionCount.value;
+        }
+
+    }
 
     elements.questionCount?.addEventListener("input", () => {
 
@@ -249,33 +787,66 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
 
-    // CREATE GAME
+    // The host's name used to come from a blocking prompt() pop-up. It is now
+    // a normal field at the top of the Create Game form.
+    function addHostNameField() {
+
+        const titleGroup = $("gameTitle")?.closest(".form-group");
+
+        if (!titleGroup || $("hostName")) return;
+
+        const group = makeElement("div", "form-group");
+
+        const label = makeElement("label", "", "Your name");
+
+        label.htmlFor = "hostName";
+
+        const input = document.createElement("input");
+
+        input.type = "text";
+        input.id = "hostName";
+        input.placeholder = "e.g. Dominic";
+        input.maxLength = 20;
+        input.autocomplete = "nickname";
+        input.required = true;
+
+        group.append(label, input);
+
+        titleGroup.before(group);
+
+    }
+
+
+    // Create game
 
     elements.createForm?.addEventListener("submit", async event => {
 
         event.preventDefault();
 
+        clearFormError(elements.createForm);
+
+        const hostName = $("hostName")?.value.trim();
         const title = $("gameTitle")?.value.trim();
         const topic = $("gameTopic")?.value.trim();
-        const difficulty = $("gameDifficulty")?.value;
 
         const questionCount = Number(
             elements.questionCount?.value || 5
         );
 
-        if (!title || !topic) {
-            alert("Please complete all game details.");
+        if (!hostName || !title || !topic) {
+            showFormError(elements.createForm, "Please fill in your name, a game title and a topic.");
             return;
         }
 
         try {
+
+            resetGameState();
 
             const result = await apiRequest("/api/games", {
                 method: "POST",
                 body: JSON.stringify({
                     title,
                     topic,
-                    difficulty,
                     question_count: questionCount
                 })
             });
@@ -285,20 +856,19 @@ document.addEventListener("DOMContentLoaded", () => {
 
             isHost = true;
 
-            currentPlayerName =
-                prompt("Enter your player name:", "Host")?.trim() || "Host";
-
             const joined = await apiRequest(
                 `/api/games/join?room_code=${encodeURIComponent(currentRoomCode)}`,
                 {
                     method: "POST",
                     body: JSON.stringify({
-                        player_name: currentPlayerName
+                        player_name: hostName
                     })
                 }
             );
 
             currentPlayerId = joined.player_id;
+
+            saveSession();
 
             hideModal(elements.createModal);
 
@@ -329,14 +899,14 @@ document.addEventListener("DOMContentLoaded", () => {
 
         } catch (error) {
 
-            alert(error.message);
+            showFormError(elements.createForm, error.message);
 
         }
 
     });
 
 
-    // WAITING ROOM
+    // Waiting room
 
     async function openWaitingRoom() {
 
@@ -396,31 +966,43 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
 
-    // JOIN GAME
+    // Players (not the host) ask the server every second whether a new
+    // question has started. Joining and resuming after a refresh both need
+    // exactly this, so it lives in one place.
+    function beginQuestionPolling() {
+
+        clearInterval(questionRefreshInterval);
+
+        questionRefreshInterval = setInterval(
+            checkForActiveQuestion,
+            1000
+        );
+
+        // Check immediately as well.
+        checkForActiveQuestion();
+
+    }
+
+
+    // Join game
 
     elements.joinForm?.addEventListener("submit", async event => {
 
         event.preventDefault();
 
-        const roomInput =
-            $("roomCode") ||
-            $("joinRoomCode") ||
-            $("gameRoomCode");
+        clearFormError(elements.joinForm);
 
-        const nameInput =
-            $("playerName") ||
-            $("joinPlayerName") ||
-            $("player_name");
-
-        const roomCode = roomInput?.value.trim();
-        const playerName = nameInput?.value.trim();
+        const roomCode = $("joinRoomCode")?.value.trim();
+        const playerName = $("playerName")?.value.trim();
 
         if (!roomCode || !playerName) {
-            alert("Enter your room code and player name.");
+            showFormError(elements.joinForm, "Enter your name and the 6-digit room code.");
             return;
         }
 
         try {
+
+            resetGameState();
 
             const result = await apiRequest(
                 `/api/games/join?room_code=${encodeURIComponent(roomCode)}`,
@@ -434,11 +1016,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
             currentRoomCode = result.room_code;
             currentPlayerId = result.player_id;
-            currentPlayerName = playerName;
 
             isHost = false;
 
-            currentQuestion = 0;
+            saveSession();
 
             hideModal(elements.joinModal);
 
@@ -448,33 +1029,18 @@ document.addEventListener("DOMContentLoaded", () => {
 
             await openWaitingRoom();
 
-            // Player list and question polling are independent.
-            clearInterval(playerRefreshInterval);
-            clearInterval(questionRefreshInterval);
-
-            playerRefreshInterval = setInterval(
-                refreshPlayers,
-                3000
-            );
-
-            questionRefreshInterval = setInterval(
-                checkForActiveQuestion,
-                1000
-            );
-
-            // Check immediately as well.
-            checkForActiveQuestion();
+            beginQuestionPolling();
 
         } catch (error) {
 
-            alert(error.message);
+            showFormError(elements.joinForm, error.message);
 
         }
 
     });
 
 
-    // START GAME - HOST
+    // Start game (host)
 
     elements.startGameButton?.addEventListener("click", async () => {
 
@@ -495,14 +1061,14 @@ document.addEventListener("DOMContentLoaded", () => {
 
         } catch (error) {
 
-            alert(error.message);
+            showToast(error.message);
 
         }
 
     });
 
 
-    // HOST LAUNCHES A QUESTION
+    // The host launches each question
 
     async function launchQuestion() {
 
@@ -535,7 +1101,11 @@ document.addEventListener("DOMContentLoaded", () => {
 
         } catch (error) {
 
-            alert(error.message);
+            if (error.status === 404) {
+                showGameLost();
+            } else {
+                showToast(error.message);
+            }
 
         } finally {
 
@@ -546,15 +1116,16 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
 
-    // DISPLAY QUESTION
+    // Display a question
 
     function displayQuestion(data) {
 
         currentQuestion = data.question_number;
-        // Players never hear the game's length from the host's page, so take
-        // it from the server's reply. Without this, anyone who is not the host
-        // sees "Question 3 / 5" and a wrong progress bar once games stop
-        // being exactly 5 questions long.
+
+        // Players never hear the game's length from the host's page, so take it
+        // from the server's reply. Without this, anyone who is not the host
+        // sees "Question 3 / 5" and a wrong progress bar once games stop being
+        // exactly 5 questions long.
         totalQuestions = data.total_questions || totalQuestions;
 
         selectedOption = null;
@@ -651,7 +1222,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
 
-    // ANSWER SELECTION
+    // Answer selection
 
     document.querySelectorAll(".game-answer-option").forEach(button => {
 
@@ -675,7 +1246,7 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
 
-    // SUBMIT ANSWER / NEXT QUESTION
+    // Submit an answer, or (for the host) move to the next question
 
     $("submitAnswerButton")?.addEventListener("click", async () => {
 
@@ -747,13 +1318,13 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
 
-    // SECOND PLAYER - QUESTION SYNCHRONISATION
+    // Debug badge. It only appears when the address ends in ?debug, so players
+    // never see it. It keeps a short history of CHANGES in the server's reply
+    // (not every second), because a stuck page is explained by what happened
+    // while a question was open, and the latest reply alone hides that.
+    const debugMode = window.location.search.includes("debug");
 
-    // A debug badge showing what the question poll has been seeing. It keeps a
-    // short history of CHANGES in the server's reply (not every second), because
-    // a stuck page is only explained by what happened while the question was
-    // open, and a badge that shows just the latest reply hides exactly that.
-    const pollBadge = document.createElement("pre");
+    const pollBadge = makeElement("pre");
 
     pollBadge.style.cssText =
         "position:fixed;bottom:8px;left:8px;z-index:99999;margin:0;" +
@@ -761,9 +1332,7 @@ document.addEventListener("DOMContentLoaded", () => {
         "font:11px/1.35 monospace;border-radius:6px;max-width:92vw;" +
         "pointer-events:none;white-space:pre-wrap;";
 
-    if (location.search.includes("debug")) {
-        document.body.appendChild(pollBadge);
-    }
+    if (debugMode) document.body.appendChild(pollBadge);
 
     let pollCount = 0;
     let lastOutcome = "";
@@ -772,6 +1341,8 @@ document.addEventListener("DOMContentLoaded", () => {
     function reportPoll(outcome) {
 
         pollCount++;
+
+        if (!debugMode) return;
 
         if (outcome !== lastOutcome) {
 
@@ -790,12 +1361,14 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
 
+    // Players ask the server every second what is happening
+
     async function checkForActiveQuestion() {
 
-        if (!currentRoomCode) return;
+        if (!currentRoomCode || gameFinished) return;
 
-        // If the second player's page ever reports host=true, it wrongly
-        // believes it is the host and skips all question checks.
+        // If a player's page ever reports host=true, it wrongly believes it is
+        // the host and skips all question checks.
         if (isHost) {
             reportPoll("skipped: page thinks it is the host");
             return;
@@ -807,6 +1380,19 @@ document.addEventListener("DOMContentLoaded", () => {
                 `/api/games/${currentRoomCode}/question`
             );
 
+            // The server reports "finished" once the host opens the final
+            // results. Without this branch players only ever got a "game is
+            // not playing" error and stayed on the last question.
+            if (data.status === "finished") {
+
+                reportPoll("200 game finished");
+
+                showGameFinished();
+
+                return;
+
+            }
+
             reportPoll(`200 server has q${data.question_number}`);
 
             if (data.question_number > currentQuestion) {
@@ -815,9 +1401,36 @@ document.addEventListener("DOMContentLoaded", () => {
 
                 displayQuestion(data);
 
+            } else if (data.question_number === currentQuestion && !questionExpired) {
+
+                // A phone that slept or lagged would otherwise keep showing
+                // seconds that no longer exist. The server's clock is the real
+                // one, so adopt it whenever the two drift apart by 2 seconds
+                // or more (smaller gaps are just normal network delay).
+                const serverSeconds = Math.ceil(
+                    data.time_remaining_seconds ?? timeRemaining
+                );
+
+                if (Math.abs(serverSeconds - timeRemaining) >= 2) {
+
+                    timeRemaining = serverSeconds;
+
+                    $("gameTimer").textContent = timeRemaining;
+
+                }
+
             }
 
         } catch (error) {
+
+            // A 404 means the server no longer has this game at all.
+            if (error.status === 404) {
+
+                showGameLost();
+
+                return;
+
+            }
 
             // Between questions the server replies with an error, which is
             // normal. This catch also hides real JavaScript errors thrown
@@ -830,7 +1443,285 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
 
-    // LEADERBOARD
+    // The screen shown between two questions, after the last one has ended and
+    // before the next one starts. A page that is refreshed at this moment has
+    // no question to draw, but the host still needs the Next button.
+    function showBetweenQuestions() {
+
+        questionExpired = true;
+        questionSubmitted = false;
+
+        clearInterval(questionTimer);
+
+        $("gameQuestionProgress").textContent =
+            `QUESTION ${currentQuestion} / ${totalQuestions}`;
+
+        $("questionProgressBar").style.width =
+            `${(currentQuestion / totalQuestions) * 100}%`;
+
+        $("gameTopicLabel").textContent = "LIVE TRIVIA";
+
+        $("gameQuestion").textContent = isHost
+            ? "That question has ended. Start the next one when everyone is ready."
+            : "That question has ended. Waiting for the host to start the next one.";
+
+        $("gameTimer").textContent = "0";
+
+        $("gameAnswerFeedback").textContent = "Scores have been updated.";
+
+        document.querySelectorAll(".game-answer-option").forEach(button => {
+
+            const answerText = button.querySelector(".answer-text");
+
+            if (answerText) answerText.textContent = "";
+
+            button.classList.remove("selected");
+
+        });
+
+        disableAnswers();
+
+        const action = $("submitAnswerButton");
+
+        if (isHost) {
+
+            action.textContent = currentQuestion < totalQuestions
+                ? "Next Question"
+                : "View Final Results";
+
+            action.disabled = false;
+
+            action.style.display = "block";
+
+        } else {
+
+            action.style.display = "none";
+
+        }
+
+        startLeaderboardUpdates();
+
+    }
+
+
+    // After a refresh, put back the choice the player had already made, so they
+    // see it locked in and cannot try to answer the same question twice.
+    function applyRestoredAnswer(option) {
+
+        selectedOption = option;
+        questionSubmitted = true;
+
+        document.querySelectorAll(".game-answer-option").forEach(button => {
+
+            if (Number(button.dataset.option) === option) {
+                button.classList.add("selected");
+            }
+
+        });
+
+        disableAnswers();
+
+        $("gameAnswerFeedback").textContent =
+            "Answer received! Your score will be revealed when time runs out.";
+
+        $("submitAnswerButton").textContent = "Answer Submitted";
+
+        $("submitAnswerButton").disabled = true;
+
+    }
+
+
+    // Runs when the page loads. If this tab was in a game, ask the server where
+    // that game is now and carry on from the right screen.
+    async function resumeSession() {
+
+        const saved = readSession();
+
+        if (!saved) return;
+
+        showToast("Reconnecting to your game…", "info");
+
+        let state;
+
+        try {
+
+            state = await apiRequest(
+                `/api/games/${encodeURIComponent(saved.roomCode)}/state` +
+                `?player_id=${encodeURIComponent(saved.playerId)}`
+            );
+
+        } catch (error) {
+
+            hideToast();
+
+            // An HTTP error means the server answered and said the game or the
+            // player is gone, so the saved session is useless. No status means
+            // the server could not be reached at all (for example it is still
+            // waking up), so the session is kept for the next refresh.
+            if (error.status) {
+
+                clearSession();
+
+                showToast("Your last game is no longer available.");
+
+            } else {
+
+                showToast("Could not reach the server. Refresh to try again.");
+
+            }
+
+            return;
+
+        }
+
+        hideToast();
+
+        currentRoomCode = saved.roomCode;
+        currentPlayerId = saved.playerId;
+        isHost = Boolean(saved.isHost);
+        totalQuestions = state.total_questions || totalQuestions;
+
+        if (state.status === "finished") {
+
+            await showGameFinished();
+
+            return;
+
+        }
+
+        if (state.status === "waiting") {
+
+            if (elements.startGameButton) {
+                elements.startGameButton.style.display = isHost ? "" : "none";
+            }
+
+            await openWaitingRoom();
+
+            if (!isHost) beginQuestionPolling();
+
+            return;
+
+        }
+
+        // The game is running. Question 1 may not have been launched yet if the
+        // refresh landed in the instant after the host pressed Start.
+        if (state.active_question_number === null) {
+
+            if (isHost) {
+
+                currentQuestion = 1;
+
+                await launchQuestion();
+
+            } else {
+
+                await openWaitingRoom();
+
+                beginQuestionPolling();
+
+            }
+
+            return;
+
+        }
+
+        currentQuestion = state.active_question_number;
+
+        showGameplay();
+
+        try {
+
+            const data = await apiRequest(
+                `/api/games/${currentRoomCode}/question`
+            );
+
+            if (data.status === "finished") {
+
+                await showGameFinished();
+
+                return;
+
+            }
+
+            displayQuestion(data);
+
+            if (state.selected_option !== null) {
+                applyRestoredAnswer(state.selected_option);
+            }
+
+        } catch (error) {
+
+            if (error.status === 410) {
+
+                // The question has already ended: show the between-questions
+                // screen, where the host gets the Next button back.
+                showBetweenQuestions();
+
+            } else {
+
+                showToast(error.message);
+
+            }
+
+        }
+
+        if (!isHost) beginQuestionPolling();
+
+    }
+
+
+    // When a phone comes back from another app, its timers may have paused for
+    // a while. Ask the server straight away what is going on, instead of
+    // waiting for the next tick to notice.
+    async function resyncAfterReturn() {
+
+        if (!elements.gameplayScreen?.classList.contains("active")) return;
+
+        if (isHost) {
+
+            try {
+
+                const data = await apiRequest(
+                    `/api/games/${currentRoomCode}/question`
+                );
+
+                if (data.question_number === currentQuestion && !questionExpired) {
+                    timeRemaining = Math.ceil(
+                        data.time_remaining_seconds ?? timeRemaining
+                    );
+                }
+
+            } catch (error) {
+
+                // The question ended while the page was asleep. Setting the
+                // clock to 0 makes the next tick show the Next button.
+                if (error.status === 410 && !questionExpired) {
+                    timeRemaining = 0;
+                }
+
+            }
+
+        } else {
+
+            checkForActiveQuestion();
+
+        }
+
+        refreshLeaderboard();
+
+    }
+
+
+    document.addEventListener("visibilitychange", () => {
+
+        if (document.hidden || !currentRoomCode || gameFinished) return;
+
+        resyncAfterReturn();
+
+    });
+
+
+    // Leaderboard
 
     function startLeaderboardUpdates() {
 
@@ -899,32 +1790,17 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
 
-    // GAME FINISHED
+    // Startup: add the extra form pieces and the error boxes
 
-    function showGameFinished() {
+    injectStyles();
 
-        stopIntervals();
+    addHostNameField();
 
-        showGameplay();
+    addErrorBox(elements.createForm);
 
-        $("gameQuestionProgress").textContent = "GAME COMPLETED";
+    addErrorBox(elements.joinForm);
 
-        $("gameQuestion").textContent =
-            "Congratulations! You have completed the game.";
-
-        $("gameAnswerGrid").innerHTML = "";
-
-        $("gameAnswerFeedback").textContent =
-            "Check the final leaderboard to see the results.";
-
-        $("submitAnswerButton").style.display = "none";
-
-        $("gameTimer").textContent = "0";
-
-        refreshLeaderboard();
-
-    }
-
+    resumeSession();
 
     console.log("PlayGo initialized successfully.");
 
