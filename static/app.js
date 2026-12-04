@@ -67,6 +67,7 @@ document.addEventListener("DOMContentLoaded", () => {
     let playerRefreshInterval = null;
     let questionRefreshInterval = null;
     let leaderboardInterval = null;
+    let finishWatcherInterval = null;
 
 
     // Styles for the pieces added by this file (error boxes, toast, results
@@ -474,6 +475,7 @@ document.addEventListener("DOMContentLoaded", () => {
         clearInterval(playerRefreshInterval);
         clearInterval(questionRefreshInterval);
         clearInterval(leaderboardInterval);
+        clearInterval(finishWatcherInterval);
 
     }
 
@@ -819,6 +821,13 @@ document.addEventListener("DOMContentLoaded", () => {
 
         const medals = ["🥇", "🥈", "🥉"];
 
+        // Rank by score, not by list position, so two players on the same
+        // points share a rank instead of one being told they came second.
+        const rankOf = index =>
+            1 + leaderboard.filter(
+                player => player.score > leaderboard[index].score
+            ).length;
+
         const rows = leaderboard.map((player, index) => {
 
             const row = makeElement(
@@ -827,7 +836,7 @@ document.addEventListener("DOMContentLoaded", () => {
             );
 
             row.append(
-                makeElement("span", "results-rank", medals[index] || String(index + 1)),
+                makeElement("span", "results-rank", medals[rankOf(index) - 1] || String(rankOf(index))),
                 makeElement("span", "results-name", player.player_name),
                 makeElement("span", "results-score", `${player.score} pts`)
             );
@@ -861,7 +870,13 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!leaderboard.length) {
             summary = "The game has finished, but the final scores could not be loaded.";
         } else if (me && leaderboard.length > 1) {
-            summary = `You finished ${ordinal(myIndex + 1)} of ${leaderboard.length} with ${me.score} points.`;
+
+            const tied = leaderboard.filter(player => player.score === me.score).length > 1;
+
+            summary = tied
+                ? `You tied for ${ordinal(rankOf(myIndex))} place with ${me.score} points.`
+                : `You finished ${ordinal(rankOf(myIndex))} of ${leaderboard.length} with ${me.score} points.`;
+
         }
 
         showResultsPanel("FINAL RESULTS", title, summary, rows, "Play again");
@@ -1170,6 +1185,40 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
 
+    // After the last question, the game now finishes by itself. Players already
+    // poll the server, but the host's page does not, so it checks here.
+    async function checkIfFinished() {
+
+        if (!currentRoomCode || gameFinished) return;
+
+        try {
+
+            const data = await apiRequest(
+                `/api/games/${currentRoomCode}/question`
+            );
+
+            if (data.status === "finished") showGameFinished();
+
+        } catch (error) {
+
+            // The last question has ended, so the server answers with an
+            // error until the game finishes. That is expected.
+            if (error.status === 404) showGameLost();
+
+        }
+
+    }
+
+
+    function startFinishWatcher() {
+
+        clearInterval(finishWatcherInterval);
+
+        finishWatcherInterval = setInterval(checkIfFinished, 1500);
+
+    }
+
+
     // Players (not the host) ask the server every second whether a new
     // question has started. Joining and resuming after a refresh both need
     // exactly this, so it lives in one place.
@@ -1274,9 +1323,11 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // The host launches each question
 
-    async function launchQuestion() {
+    // Returns "ok", "busy" (the server says the previous question is still
+    // closing, so it is worth asking again in a moment) or "failed".
+    async function launchQuestion(quiet = false) {
 
-        if (advancingQuestion) return;
+        if (advancingQuestion) return "busy";
 
         advancingQuestion = true;
 
@@ -1293,7 +1344,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
                 showGameFinished();
 
-                return;
+                return "ok";
 
             }
 
@@ -1303,13 +1354,29 @@ document.addEventListener("DOMContentLoaded", () => {
 
             displayQuestion(data);
 
+            return "ok";
+
         } catch (error) {
 
             if (error.status === 404) {
+
                 showGameLost();
-            } else {
-                showToast(error.message);
+
+                return "failed";
+
             }
+
+            if (error.status === 409) {
+
+                if (!quiet) showToast(error.message);
+
+                return "busy";
+
+            }
+
+            showToast(error.message);
+
+            return "failed";
 
         } finally {
 
@@ -1422,6 +1489,9 @@ document.addEventListener("DOMContentLoaded", () => {
                 // And ask the server for the correct answer and explanation.
                 loadQuestionResult(currentQuestion);
 
+                // After the last question the game finishes by itself.
+                if (isHost && currentQuestion >= totalQuestions) startFinishWatcher();
+
             }
 
         }, 1000);
@@ -1463,9 +1533,29 @@ document.addEventListener("DOMContentLoaded", () => {
 
             if (advancingQuestion) return;
 
+            const previousQuestion = currentQuestion;
+
             currentQuestion++;
 
-            await launchQuestion();
+            // The server may still be closing the question that just ended.
+            // Ask again a few times, a moment apart, instead of failing the
+            // host's click.
+            let outcome = "busy";
+
+            for (let attempt = 0; attempt < 4 && outcome === "busy"; attempt++) {
+
+                if (attempt > 0) {
+                    await new Promise(resolve => setTimeout(resolve, 700));
+                }
+
+                outcome = await launchQuestion(attempt < 3);
+
+            }
+
+            // A failed attempt must not leave the counter one step ahead of the
+            // server. Before this, a single failed click made every later click
+            // ask for the wrong question, and only a refresh fixed it.
+            if (outcome !== "ok") currentQuestion = previousQuestion;
 
             return;
 
@@ -1713,6 +1803,8 @@ document.addEventListener("DOMContentLoaded", () => {
         // The question has ended, so the answer can be shown even though this
         // page was refreshed and no longer remembers the question.
         loadQuestionResult(currentQuestion);
+
+        if (isHost && currentQuestion >= totalQuestions) startFinishWatcher();
 
     }
 

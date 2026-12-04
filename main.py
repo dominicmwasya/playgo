@@ -46,6 +46,11 @@ async def home():
 # real games always use the default of 15 seconds.
 QUESTION_DURATION = int(os.getenv("QUESTION_DURATION", "15"))
 
+# After the last question ends, players get this many seconds to read the
+# answer, and then the game finishes by itself and everyone sees the results.
+# The host's "View Final Results" button still works as a way to skip the wait.
+FINAL_REVEAL_SECONDS = int(os.getenv("FINAL_REVEAL_SECONDS", "8"))
+
 BASE_MINIMUM_POINTS = 500
 BASE_MAXIMUM_POINTS = 1000
 
@@ -483,6 +488,17 @@ async def start_question(room_code: str, question_number: int):
 
     game = get_game_or_404(room_code)
 
+    finish_game_if_due(room_code, game)
+
+    # The game may already have finished on its own a moment before the host
+    # pressed "View Final Results". That is not an error; just confirm it.
+    if game["status"] == "finished":
+        return {
+            "message": "Game completed!",
+            "status": "finished",
+            "room_code": room_code
+        }
+
     if game["status"] != "playing":
         raise HTTPException(
             status_code=400,
@@ -564,6 +580,8 @@ async def start_question(room_code: str, question_number: int):
 async def get_question(room_code: str):
 
     game = get_game_or_404(room_code)
+
+    finish_game_if_due(room_code, game)
 
     # Once the host has opened the final results the game is finished. Players
     # poll this endpoint, so it has to say so; otherwise they get a "game is
@@ -705,6 +723,38 @@ async def submit_answer(room_code: str, answer: AnswerSubmit):
 # LEADERBOARD
 # ==================================================
 
+def finish_game_if_due(room_code: str, game: dict) -> None:
+
+    # Without this, the game only ended when the host pressed the button, and
+    # everyone else was left staring at the last question until they refreshed.
+    # Every endpoint that players or the host poll calls this first, so the
+    # game finishes on schedule no matter whose page asks.
+    if game["status"] != "playing":
+        return
+
+    last_question = len(game["questions"])
+
+    if game["active_question_number"] != last_question:
+        return
+
+    question_key = str(last_question)
+
+    started_at = game["question_start_times"].get(question_key)
+
+    if started_at is None:
+        return
+
+    if time.monotonic() - started_at < QUESTION_DURATION + FINAL_REVEAL_SECONDS:
+        return
+
+    # Make sure the last question has been scored before the game is marked
+    # finished, so the final leaderboard includes its points.
+    if question_key not in game["closed_questions"]:
+        close_question(room_code, last_question)
+
+    game["status"] = "finished"
+
+
 @app.get("/api/games/{room_code}/state")
 async def get_game_state(room_code: str, player_id: str):
 
@@ -713,6 +763,8 @@ async def get_game_state(room_code: str, player_id: str):
     # "where is this player in the game", so the page can carry on instead of
     # sending the person back to the home screen.
     game = get_game_or_404(room_code)
+
+    finish_game_if_due(room_code, game)
 
     player = players.get(player_id)
 
