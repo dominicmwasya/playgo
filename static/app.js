@@ -190,6 +190,52 @@ document.addEventListener("DOMContentLoaded", () => {
                 font-weight: 800;
                 color: var(--secondary);
             }
+
+            .game-answer-option.correct {
+                border: 2px solid #4ade80 !important;
+                background: rgba(34, 197, 94, 0.2) !important;
+                opacity: 1 !important;
+            }
+            .game-answer-option.correct .answer-letter {
+                background: #4ade80;
+                color: #07140b;
+            }
+            .game-answer-option.wrong {
+                border: 2px solid #f87171 !important;
+                background: rgba(239, 68, 68, 0.16) !important;
+                opacity: 1 !important;
+            }
+            .game-answer-option.wrong .answer-letter {
+                background: #f87171;
+                color: #2a0a0a;
+            }
+            .game-answer-option.dimmed {
+                opacity: 0.4 !important;
+            }
+            /* A tick or cross as well as a colour, so the result is clear
+               to anyone who cannot tell green from red. */
+            .game-answer-option.correct::after,
+            .game-answer-option.wrong::after {
+                margin-left: auto;
+                font-size: 20px;
+                font-weight: 800;
+            }
+            .game-answer-option.correct::after { content: "✓"; color: #4ade80; }
+            .game-answer-option.wrong::after { content: "✕"; color: #f87171; }
+
+            .answer-explanation {
+                display: none;
+                margin-top: 12px;
+                padding: 14px 16px;
+                border-radius: 12px;
+                border-left: 3px solid var(--primary-light);
+                background: var(--surface-light);
+                color: var(--text);
+                font-size: 14px;
+                line-height: 1.5;
+            }
+            .answer-explanation.visible { display: block; }
+            .answer-explanation strong { color: var(--primary-light); }
         `;
 
         document.head.appendChild(style);
@@ -478,6 +524,164 @@ document.addEventListener("DOMContentLoaded", () => {
         }
 
         showModal(elements.confirmationModal);
+
+    }
+
+
+    // The answer reveal. Once a question has ended, the server will tell this
+    // player the correct answer and why it is correct. Until then none of it
+    // is in the browser, so nobody can read the answer early.
+
+    // The feedback box is hidden by the stylesheet unless it has the "visible"
+    // class, so every message shown through it must set that class.
+    function setFeedback(text, kind) {
+
+        const box = $("gameAnswerFeedback");
+
+        box.textContent = text;
+
+        box.classList.remove("success", "error");
+
+        if (kind) box.classList.add(kind);
+
+        box.classList.add("visible");
+
+    }
+
+
+    function ensureExplanationBox() {
+
+        if ($("gameExplanation")) return;
+
+        const feedback = $("gameAnswerFeedback");
+
+        if (!feedback) return;
+
+        const box = makeElement("div", "answer-explanation");
+
+        box.id = "gameExplanation";
+
+        feedback.after(box);
+
+    }
+
+
+    // Put the answer buttons and message boxes back to their plain state, ready
+    // for the next question.
+    function clearReveal() {
+
+        const feedback = $("gameAnswerFeedback");
+
+        feedback?.classList.remove("visible", "success", "error");
+
+        $("gameExplanation")?.classList.remove("visible");
+
+        document.querySelectorAll(".game-answer-option").forEach(button => {
+            button.classList.remove("correct", "wrong", "dimmed");
+        });
+
+    }
+
+
+    function applyReveal(result) {
+
+        // The reply may arrive after the next question has already started,
+        // in which case it belongs to a question that is no longer on screen.
+        if (result.question_number !== currentQuestion) return;
+
+        // Safe to put the full question back now, because it has ended. This
+        // also lets a page that was refreshed between questions show it.
+        $("gameQuestion").textContent = result.question;
+
+        document.querySelectorAll(".game-answer-option").forEach(button => {
+
+            const index = Number(button.dataset.option);
+
+            const answerText = button.querySelector(".answer-text");
+
+            if (answerText) answerText.textContent = result.options[index] || "";
+
+            button.classList.remove("selected", "correct", "wrong", "dimmed");
+
+            if (index === result.correct_answer) {
+                button.classList.add("correct");
+            } else if (index === result.selected_option) {
+                button.classList.add("wrong");
+            } else {
+                button.classList.add("dimmed");
+            }
+
+        });
+
+        const correctText = result.options[result.correct_answer];
+
+        if (result.selected_option === null || result.selected_option === undefined) {
+
+            setFeedback(`⏱ Time's up! The correct answer was ${correctText}.`, "error");
+
+        } else if (result.is_correct) {
+
+            // points_awarded already includes the streak bonus.
+            const bonus = result.streak_bonus > 0
+                ? ` (includes a ${result.streak_bonus}-point streak bonus)`
+                : "";
+
+            setFeedback(`✅ Correct! +${result.points_awarded} points${bonus}`, "success");
+
+        } else {
+
+            setFeedback(`❌ Not quite. The correct answer was ${correctText}.`, "error");
+
+        }
+
+        const box = $("gameExplanation");
+
+        if (box && result.explanation) {
+
+            box.replaceChildren(
+                makeElement("strong", "", "Why: "),
+                document.createTextNode(result.explanation)
+            );
+
+            box.classList.add("visible");
+
+        }
+
+    }
+
+
+    async function loadQuestionResult(questionNumber, attempt = 0) {
+
+        if (!currentRoomCode || gameFinished) return;
+
+        try {
+
+            const result = await apiRequest(
+                `/api/games/${currentRoomCode}/questions/${questionNumber}/result` +
+                `?player_id=${encodeURIComponent(currentPlayerId)}`
+            );
+
+            applyReveal(result);
+
+        } catch (error) {
+
+            // 409 means the server's clock says the question is still open.
+            // The page's countdown can reach zero a moment before the server's
+            // does, so try again shortly instead of giving up.
+            if (error.status === 409 && attempt < 6) {
+
+                setTimeout(
+                    () => loadQuestionResult(questionNumber, attempt + 1),
+                    500
+                );
+
+            } else if (error.status !== 409) {
+
+                console.error("Could not load the answer:", error);
+
+            }
+
+        }
 
     }
 
@@ -1122,6 +1326,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
         currentQuestion = data.question_number;
 
+        clearReveal();
+
         // Players never hear the game's length from the host's page, so take it
         // from the server's reply. Without this, anyone who is not the host
         // sees "Question 3 / 5" and a wrong progress bar once games stop being
@@ -1213,6 +1419,9 @@ document.addEventListener("DOMContentLoaded", () => {
                 // Refresh the leaderboard after the timer ends.
                 refreshLeaderboard();
 
+                // And ask the server for the correct answer and explanation.
+                loadQuestionResult(currentQuestion);
+
             }
 
         }, 1000);
@@ -1296,7 +1505,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         } catch (error) {
 
-            $("gameAnswerFeedback").textContent = error.message;
+            showToast(error.message);
 
             $("submitAnswerButton").disabled = true;
 
@@ -1500,6 +1709,10 @@ document.addEventListener("DOMContentLoaded", () => {
         }
 
         startLeaderboardUpdates();
+
+        // The question has ended, so the answer can be shown even though this
+        // page was refreshed and no longer remembers the question.
+        loadQuestionResult(currentQuestion);
 
     }
 
@@ -1799,6 +2012,8 @@ document.addEventListener("DOMContentLoaded", () => {
     addErrorBox(elements.createForm);
 
     addErrorBox(elements.joinForm);
+
+    ensureExplanationBox();
 
     resumeSession();
 

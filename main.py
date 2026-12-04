@@ -752,6 +752,76 @@ async def get_game_state(room_code: str, player_id: str):
     }
 
 
+@app.get("/api/games/{room_code}/questions/{question_number}/result")
+async def get_question_result(
+    room_code: str,
+    question_number: int,
+    player_id: str
+):
+
+    # Reveals the correct answer and the explanation for ONE question, but only
+    # once that question has ended. While it is open, the correct answer must
+    # never leave the server, or anyone could read it from the network tab and
+    # win. So every path below either refuses (404 or 409) or answers after
+    # the question is closed.
+    game = get_game_or_404(room_code)
+
+    player = players.get(player_id)
+
+    if player is None or player["room_code"] != room_code:
+        raise HTTPException(
+            status_code=404,
+            detail="That player is not part of this game."
+        )
+
+    if question_number < 1 or question_number > len(game["questions"]):
+        raise HTTPException(
+            status_code=404,
+            detail="That question does not exist."
+        )
+
+    question_key = str(question_number)
+
+    started_at = game["question_start_times"].get(question_key)
+
+    if started_at is None:
+        raise HTTPException(
+            status_code=409,
+            detail="That question has not started yet."
+        )
+
+    if question_key not in game["closed_questions"]:
+
+        # Questions are closed lazily, when somebody asks about them. If the
+        # time is up but nobody has triggered the close yet, do it now so the
+        # answer is available at the moment the timer reaches zero.
+        if time.monotonic() - started_at >= QUESTION_DURATION:
+            close_question(room_code, question_number)
+        else:
+            raise HTTPException(
+                status_code=409,
+                detail="That question is still open."
+            )
+
+    question = game["questions"][question_number - 1]
+
+    # This player's own result for the question. A player who never answered
+    # has no record, or a record with no selected option (timed out).
+    record = player["answers"].get(question_key) or {}
+
+    return {
+        "question_number": question_number,
+        "question": question["question"],
+        "options": question["options"],
+        "correct_answer": question["correct_answer"],
+        "explanation": question.get("explanation", ""),
+        "selected_option": record.get("selected_option"),
+        "is_correct": bool(record.get("is_correct", False)),
+        "points_awarded": record.get("points_awarded", 0),
+        "streak_bonus": record.get("streak_bonus", 0)
+    }
+
+
 @app.get("/api/games/{room_code}/leaderboard")
 async def get_leaderboard(room_code: str):
 

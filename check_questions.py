@@ -13,10 +13,10 @@ for topic, entries in KENYAN_QUESTION_BANK.items():
 
     seen = set()
     for entry in entries:
-        if len(entry) != 5:
-            problems.append(f"{topic}: wrong shape -> {entry[0]}")
+        if len(entry) != 6:
+            problems.append(f"{topic}: wrong shape (need question, answer, 3 wrong, explanation) -> {entry[0]}")
             continue
-        question, *options = entry
+        question, *options, explanation = entry
         if len({o.strip().casefold() for o in options}) != 4:
             problems.append(f"{topic}: duplicate options -> {question}")
         if question in seen:
@@ -24,19 +24,31 @@ for topic, entries in KENYAN_QUESTION_BANK.items():
         seen.add(question)
         if any(not o.strip() for o in options):
             problems.append(f"{topic}: empty option -> {question}")
+        # The explanation is shown on a phone screen after every question, so it
+        # must exist, read as a sentence, and stay short.
+        if not explanation.strip():
+            problems.append(f"{topic}: missing explanation -> {question}")
+        elif len(explanation) > 170:
+            problems.append(f"{topic}: explanation too long ({len(explanation)}) -> {question}")
+        elif explanation.strip()[-1] not in ".!?":
+            problems.append(f"{topic}: explanation does not end like a sentence -> {question}")
 
 print(f"{len(KENYAN_QUESTION_BANK)} topics, {total} questions")
 
-# The shuffle must keep the index pointing at the right answer, and the
-# correct answer should land in all four slots over many games.
+# The shuffle must keep the index pointing at the right answer, keep the
+# explanation attached to the right question, and put the correct answer in
+# all four slots over many games.
 slots = Counter()
 for topic, entries in KENYAN_QUESTION_BANK.items():
-    answers = {e[0]: e[1] for e in entries}
+    answers = {e[0]: (e[1], e[5]) for e in entries}
     for _ in range(50):
         _, picked = pick_questions(topic, 20)
         for q in picked:
-            if q["options"][q["correct_answer"]] != answers[q["question"]]:
+            correct, explanation = answers[q["question"]]
+            if q["options"][q["correct_answer"]] != correct:
                 problems.append(f"shuffle broke answer -> {q['question']}")
+            if q["explanation"] != explanation:
+                problems.append(f"explanation detached from its question -> {q['question']}")
             slots[q["correct_answer"]] += 1
 print("correct-answer slot spread (0-3):", dict(sorted(slots.items())))
 
@@ -48,15 +60,8 @@ cases = {
 }
 for text, expected in cases.items():
     got = resolve_topic(text)
-    flag = "ok " if got == expected else "BAD"
     if got != expected:
         problems.append(f"resolve_topic({text!r}) = {got!r}, expected {expected!r}")
-    print(f"  {flag} {text!r:22} -> {got}")
-
-matched, qs = pick_questions("Cooking", 8)
-print("unknown topic gives a mix of", len(qs), "questions, matched =", matched)
-matched, qs = pick_questions("Football", 50)
-print("asking for 50 football questions gives", len(qs))
 
 print("\nPROBLEMS:" if problems else "\nAll checks passed.")
 for p in problems:
