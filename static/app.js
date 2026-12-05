@@ -47,6 +47,10 @@ document.addEventListener("DOMContentLoaded", () => {
     let currentRoomCode = null;
     let currentPlayerId = null;
 
+    // Only the page that created the game receives this. The server refuses
+    // to start the game or move to the next question without it.
+    let hostToken = null;
+
     let isHost = false;
 
     let currentQuestion = 0;
@@ -68,6 +72,7 @@ document.addEventListener("DOMContentLoaded", () => {
     let questionRefreshInterval = null;
     let leaderboardInterval = null;
     let finishWatcherInterval = null;
+    let progressWatcherInterval = null;
 
 
     // Styles for the pieces added by this file (error boxes, toast, results
@@ -107,7 +112,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 opacity: 0;
                 pointer-events: none;
                 transition: opacity 0.25s ease, transform 0.25s ease;
-                z-index: 3000;
+                z-index: 30000;
             }
             .toast.visible {
                 opacity: 1;
@@ -122,7 +127,7 @@ document.addEventListener("DOMContentLoaded", () => {
             .results-overlay {
                 position: fixed;
                 inset: 0;
-                z-index: 1500;
+                z-index: 20000;
                 display: none;
                 overflow-y: auto;
                 padding: 40px 7%;
@@ -237,6 +242,27 @@ document.addEventListener("DOMContentLoaded", () => {
             }
             .answer-explanation.visible { display: block; }
             .answer-explanation strong { color: var(--primary-light); }
+
+            .invite-actions {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 8px;
+                margin: 4px 0 18px;
+            }
+            .invite-actions .button {
+                flex: 1 1 130px;
+                padding: 10px 12px;
+                font-size: 14px;
+            }
+
+            .answer-progress {
+                display: none;
+                margin: 12px 0 0;
+                color: var(--muted);
+                font-size: 14px;
+                text-align: center;
+            }
+            .answer-progress.visible { display: block; }
         `;
 
         document.head.appendChild(style);
@@ -353,6 +379,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 roomCode: currentRoomCode,
                 playerId: currentPlayerId,
                 isHost,
+                hostToken,
                 savedAt: Date.now()
             }));
 
@@ -446,6 +473,15 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
 
+    // Sent with the host's actions. Players have no token, so the server turns
+    // their attempts down with a 403.
+    function hostHeaders() {
+
+        return hostToken ? { "X-Host-Token": hostToken } : {};
+
+    }
+
+
     function showModal(modal) {
         modal?.classList.add("active");
     }
@@ -476,6 +512,7 @@ document.addEventListener("DOMContentLoaded", () => {
         clearInterval(questionRefreshInterval);
         clearInterval(leaderboardInterval);
         clearInterval(finishWatcherInterval);
+        clearInterval(progressWatcherInterval);
 
     }
 
@@ -489,6 +526,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         currentRoomCode = null;
         currentPlayerId = null;
+        hostToken = null;
         isHost = false;
 
         currentQuestion = 0;
@@ -568,9 +606,76 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
 
+    // "3 of 5 answered" under the answer buttons, so everyone can see whether
+    // the room is still thinking. Only a count is shown, never who picked what.
+    function ensureAnswerProgress() {
+
+        if ($("answerProgress")) return;
+
+        const feedback = $("gameAnswerFeedback");
+
+        if (!feedback) return;
+
+        const line = makeElement("p", "answer-progress");
+
+        line.id = "answerProgress";
+
+        feedback.before(line);
+
+    }
+
+
+    function setAnswerProgress(data) {
+
+        const line = $("answerProgress");
+
+        // A reply can arrive after the question has already ended and the
+        // reveal has replaced the counter. Without the questionExpired check
+        // that late reply would bring the counter back on top of the reveal.
+        if (!line || !data.player_count || questionExpired) return;
+
+        line.textContent = `${data.answered_count} of ${data.player_count} answered`;
+
+        line.classList.add("visible");
+
+    }
+
+
+    function hideAnswerProgress() {
+
+        $("answerProgress")?.classList.remove("visible");
+
+    }
+
+
+    // Players already poll for the question, which carries the count. The host
+    // does not poll, so the host's page asks on its own while a question is open.
+    async function refreshAnswerProgress() {
+
+        if (!currentRoomCode || questionExpired) return;
+
+        try {
+
+            const data = await apiRequest(
+                `/api/games/${currentRoomCode}/question`
+            );
+
+            if (data.question_number === currentQuestion) setAnswerProgress(data);
+
+        } catch (error) {
+
+            // The question ended between two checks. Nothing to show.
+
+        }
+
+    }
+
+
     // Put the answer buttons and message boxes back to their plain state, ready
     // for the next question.
     function clearReveal() {
+
+        hideAnswerProgress();
 
         const feedback = $("gameAnswerFeedback");
 
@@ -590,6 +695,8 @@ document.addEventListener("DOMContentLoaded", () => {
         // The reply may arrive after the next question has already started,
         // in which case it belongs to a question that is no longer on screen.
         if (result.question_number !== currentQuestion) return;
+
+        hideAnswerProgress();
 
         // Safe to put the full question back now, because it has ended. This
         // also lets a page that was refreshed between questions show it.
@@ -1072,6 +1179,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
             currentRoomCode = result.room_code;
             totalQuestions = result.game.question_count;
+            hostToken = result.host_token;
 
             isHost = true;
 
@@ -1301,7 +1409,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
             const result = await apiRequest(
                 `/api/games/${currentRoomCode}/start`,
-                { method: "POST" }
+                { method: "POST", headers: hostHeaders() }
             );
 
             totalQuestions = result.total_questions || totalQuestions;
@@ -1337,7 +1445,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
             const data = await apiRequest(
                 `/api/games/${currentRoomCode}/questions/${nextQuestion}/start`,
-                { method: "POST" }
+                { method: "POST", headers: hostHeaders() }
             );
 
             if (data.status === "finished") {
@@ -1448,6 +1556,16 @@ document.addEventListener("DOMContentLoaded", () => {
 
         });
 
+        clearInterval(progressWatcherInterval);
+
+        if (isHost) {
+
+            progressWatcherInterval = setInterval(refreshAnswerProgress, 1500);
+
+            refreshAnswerProgress();
+
+        }
+
         clearInterval(questionTimer);
 
         questionTimer = setInterval(() => {
@@ -1459,6 +1577,7 @@ document.addEventListener("DOMContentLoaded", () => {
             if (timeRemaining <= 0) {
 
                 clearInterval(questionTimer);
+                clearInterval(progressWatcherInterval);
 
                 questionExpired = true;
 
@@ -1700,7 +1819,11 @@ document.addEventListener("DOMContentLoaded", () => {
 
                 displayQuestion(data);
 
+                setAnswerProgress(data);
+
             } else if (data.question_number === currentQuestion && !questionExpired) {
+
+                setAnswerProgress(data);
 
                 // A phone that slept or lagged would otherwise keep showing
                 // seconds that no longer exist. The server's clock is the real
@@ -1884,6 +2007,7 @@ document.addEventListener("DOMContentLoaded", () => {
         currentRoomCode = saved.roomCode;
         currentPlayerId = saved.playerId;
         isHost = Boolean(saved.isHost);
+        hostToken = saved.hostToken || null;
         totalQuestions = state.total_questions || totalQuestions;
 
         if (state.status === "finished") {
@@ -1949,6 +2073,8 @@ document.addEventListener("DOMContentLoaded", () => {
             }
 
             displayQuestion(data);
+
+            setAnswerProgress(data);
 
             if (state.selected_option !== null) {
                 applyRestoredAnswer(state.selected_option);
@@ -2095,6 +2221,143 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
 
+    // Inviting friends
+
+    function getInviteLink() {
+
+        return `${window.location.origin}/?code=${currentRoomCode}`;
+
+    }
+
+
+    // navigator.clipboard only exists on secure pages (https or localhost). The
+    // fallback covers someone testing over plain http on a local network.
+    async function copyText(text) {
+
+        try {
+
+            await navigator.clipboard.writeText(text);
+
+            return true;
+
+        } catch (error) {
+
+            const box = document.createElement("textarea");
+
+            box.value = text;
+
+            box.style.position = "fixed";
+            box.style.opacity = "0";
+
+            document.body.appendChild(box);
+
+            box.select();
+
+            let copied = false;
+
+            try {
+                copied = document.execCommand("copy");
+            } catch (copyError) {
+                copied = false;
+            }
+
+            box.remove();
+
+            return copied;
+
+        }
+
+    }
+
+
+    function makeInviteButton(label, onClick) {
+
+        const button = makeElement("button", "button button-outline", label);
+
+        button.type = "button";
+
+        button.addEventListener("click", async () => {
+
+            const result = await onClick();
+
+            // Brief confirmation on the button itself, then back to normal.
+            if (result === true) {
+
+                button.textContent = "Copied ✓";
+
+                setTimeout(() => { button.textContent = label; }, 1600);
+
+            } else if (result === false) {
+
+                showToast("Could not copy. Select the code and copy it by hand.");
+
+            }
+
+        });
+
+        return button;
+
+    }
+
+
+    // Three ways to get friends in: copy the code, copy a link that opens the
+    // join form with the code already filled in, or send that link on WhatsApp.
+    function addInviteButtons() {
+
+        const display = document.querySelector("#waitingRoomModal .room-code-display");
+
+        if (!display || document.querySelector(".invite-actions")) return;
+
+        const row = makeElement("div", "invite-actions");
+
+        row.append(
+            makeInviteButton("Copy code", () => copyText(currentRoomCode)),
+            makeInviteButton("Copy invite link", () => copyText(getInviteLink())),
+            makeInviteButton("Share on WhatsApp", () => {
+
+                const message =
+                    `Join my PlayGo trivia game! Room code: ${currentRoomCode}\n` +
+                    getInviteLink();
+
+                window.open(
+                    `https://wa.me/?text=${encodeURIComponent(message)}`,
+                    "_blank",
+                    "noopener"
+                );
+
+                return null;
+
+            })
+        );
+
+        display.after(row);
+
+    }
+
+
+    // Opening an invite link (/?code=123456) shows the join form with the code
+    // already typed in. A tab that is already in a game resumes it instead.
+    function applyInviteLink() {
+
+        if (readSession()) return;
+
+        const code = new URLSearchParams(window.location.search).get("code");
+
+        if (!code || !/^\d{6}$/.test(code)) return;
+
+        const codeField = $("joinRoomCode");
+
+        if (!codeField) return;
+
+        codeField.value = code;
+
+        showModal(elements.joinModal);
+
+        $("playerName")?.focus();
+
+    }
+
+
     // Startup: add the extra form pieces and the error boxes
 
     injectStyles();
@@ -2106,6 +2369,12 @@ document.addEventListener("DOMContentLoaded", () => {
     addErrorBox(elements.joinForm);
 
     ensureExplanationBox();
+
+    ensureAnswerProgress();
+
+    addInviteButtons();
+
+    applyInviteLink();
 
     resumeSession();
 

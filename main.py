@@ -8,7 +8,7 @@ import time
 
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
@@ -114,6 +114,27 @@ def get_player_or_404(player_id):
         raise HTTPException(status_code=404, detail="Player not found.")
 
     return player
+
+
+def require_host(game, supplied_token):
+
+    # compare_digest takes the same time however many characters match, so
+    # the token cannot be guessed one character at a time by timing replies.
+    # Encoding to bytes also stops a header with unusual characters from
+    # crashing the comparison.
+    expected = game.get("host_token")
+
+    if (
+        not expected
+        or not supplied_token
+        or not secrets.compare_digest(
+            supplied_token.encode(), expected.encode()
+        )
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Only the host can do that."
+        )
 
 
 def get_room_player_ids(room_code):
@@ -352,12 +373,18 @@ async def create_game(game: GameCreate):
         "active_question_number": None,
         "question_start_times": {},
         "closed_questions": set(),
-        "leaderboard_snapshot": []
+        "leaderboard_snapshot": [],
+
+        # A secret that only the page that created the game receives. The
+        # actions that control the game (start, next question) demand it, so
+        # a player who learns the room code still cannot run the game.
+        "host_token": secrets.token_urlsafe(16)
     }
 
     return {
         "message": "Game room created successfully!",
         "room_code": room_code,
+        "host_token": games[room_code]["host_token"],
         "game": {
             "title": game.title,
             "topic": game.topic,
@@ -437,9 +464,14 @@ async def get_room_players(room_code: str):
 # ==================================================
 
 @app.post("/api/games/{room_code}/start")
-async def start_game(room_code: str):
+async def start_game(
+    room_code: str,
+    x_host_token: str | None = Header(default=None)
+):
 
     game = get_game_or_404(room_code)
+
+    require_host(game, x_host_token)
 
     if game["status"] != "waiting":
         raise HTTPException(
@@ -484,9 +516,15 @@ async def start_game(room_code: str):
 # ==================================================
 
 @app.post("/api/games/{room_code}/questions/{question_number}/start")
-async def start_question(room_code: str, question_number: int):
+async def start_question(
+    room_code: str,
+    question_number: int,
+    x_host_token: str | None = Header(default=None)
+):
 
     game = get_game_or_404(room_code)
+
+    require_host(game, x_host_token)
 
     finish_game_if_due(room_code, game)
 
@@ -634,6 +672,16 @@ async def get_question(room_code: str):
         math.ceil(QUESTION_DURATION - elapsed)
     )
 
+    # How many players have locked in an answer. Only a count is sent, never
+    # who answered what, so it cannot be used to copy someone's choice.
+    room_player_ids = get_room_player_ids(room_code)
+
+    answered_count = sum(
+        1
+        for player_id in room_player_ids
+        if question_key in players[player_id]["pending_answers"]
+    )
+
     return {
         "room_code": room_code,
         "question_number": question_number,
@@ -641,7 +689,9 @@ async def get_question(room_code: str):
         "question": question["question"],
         "options": question["options"],
         "time_limit_seconds": QUESTION_DURATION,
-        "time_remaining_seconds": remaining
+        "time_remaining_seconds": remaining,
+        "answered_count": answered_count,
+        "player_count": len(room_player_ids)
     }
 
 
